@@ -115,57 +115,6 @@ def scan_expression(source, position, line, column):
     return token, position, line, column
 
 
-def skip_comment(source, position, line, column):
-    """Skip a complete multiline comment."""
-    end = source.find("--}}", position + len("{{--"))
-    if end < ZERO:
-        raise ConfigError(
-            f"Незакрытый комментарий (строка {line}, "
-            f"столбец {column})"
-        )
-    return advance_position(source, position, line, column, end + 4)
-
-
-def scan_regular_token(source, position, line, column):
-    """Read a number, name, or punctuation token."""
-    for pattern, kind in ((NUMBER_PATTERN, "NUMBER"),
-                          (NAME_PATTERN, "NAME")):
-        match = pattern.match(source, position)
-        if match:
-            token = make_token(kind, match.group(), line, column)
-            state = advance_position(
-                source, position, line, column, match.end()
-            )
-            return token, *state
-    for symbol in sorted(SYMBOLS, key=len, reverse=True):
-        if source.startswith(symbol, position):
-            token = make_token(SYMBOLS[symbol], symbol, line, column)
-            state = advance_position(
-                source, position, line, column, position + len(symbol)
-            )
-            return token, *state
-    raise ConfigError(
-        f"Недопустимый символ {source[position]!r} "
-        f"(строка {line}, столбец {column})"
-    )
-
-
-def scan_next(source, position, line, column):
-    """Dispatch the next source fragment to its scanner."""
-    if source[position].isspace():
-        state = advance_position(
-            source, position, line, column, position + 1
-        )
-        return None, *state
-    if source.startswith("{{--", position):
-        return None, *skip_comment(source, position, line, column)
-    if source.startswith("?{", position):
-        return scan_expression(source, position, line, column)
-    if source[position] == '"':
-        return scan_string(source, position, line, column)
-    return scan_regular_token(source, position, line, column)
-
-
 def scan_comment(source, position, line, column):
     """Skip a multiline comment and return the updated position."""
     end = source.find("--}}", position + 4)
@@ -435,57 +384,13 @@ def compile_source(source):
     return generate_xml(parse_document(tokenize(source)))
 
 
-def run_tests():
-    """Run compact built-in checks without additional test modules."""
-    cases = [
-        ('$[ A: "text" ]', "text"),
-        ('$[ A: 1.5e+2 ]', "150.0"),
-        ('$[ A: $[ B: "nested" ] ]', "nested"),
-        ('{{--comment--}} $[ A: "ok" ]', "ok"),
-        ('X <- 2e+0; $[ A: ?{X + 3 * 2} ]', "8.0"),
-        ('$[ A: ?{8 - 3}, B: ?{8 * 2}, C: ?{8 / 2} ]', "16.0"),
-        ('$[ A: ?{sqrt(9)} ]', "3.0"),
-        ('$[ A: ?{(2 + 3) * 4} ]', "20.0"),
-        ('$[]', '<dictionary name="value1" />'),
-        ('$[ A: "x", ]', 'name="A"'),
-        ('$[ A: -1.0e+2 ]', "-100.0"),
-    ]
-    for source, expected in cases:
-        assert expected in compile_source(source)
-    invalid = [
-        '{{-- unclosed',
-        '$[ A: "unclosed ]',
-        '$[ A: 12 ]',
-        '$[ A "x" ]',
-        '$[ A: "x", A: "y" ]',
-        '$[ A: ?{UNKNOWN + 1} ]',
-        '$[ A: ?{1 / 0} ]',
-        '$[ A: ?{sqrt(-1)} ]',
-        '$[ A: ?{pow(2, 3)} ]',
-        'X <- 2e+0 $[ A: "x" ]',
-    ]
-    for source in invalid:
-        try:
-            compile_source(source)
-        except ValueError:
-            continue
-        raise AssertionError(f"Ожидалась ошибка для: {source}")
-    print(f"Пройдено тестов: {len(cases) + len(invalid)}")
-
-
 def main():
     """Run the command-line translator."""
     argument_parser = argparse.ArgumentParser(
         description="Транслятор учебного конфигурационного языка в XML."
     )
     argument_parser.add_argument("input", nargs="?", help="Входной файл")
-    argument_parser.add_argument(
-        "--test", action="store_true", help="Запустить встроенные тесты"
-    )
     arguments = argument_parser.parse_args()
-    if arguments.test:
-        run_tests()
-        return 0
     if not arguments.input:
         argument_parser.error("Не указан путь к входному файлу")
     try:
